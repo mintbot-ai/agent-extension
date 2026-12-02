@@ -28,7 +28,9 @@ from datetime import datetime
 from typing import Any, Mapping, NoReturn
 
 from . import versions
+from .notifications import NotificationError, validate_notifications as _validate_notifications
 from .panel_views import PanelViewError, validate_panel_views as _validate_panel_views
+from .public_endpoints import PublicEndpointError, validate_public_endpoints as _validate_public_endpoints
 from .settings_section import SettingsSectionError, validate_settings_section as _validate_settings_section
 
 AXP_KIND = "agent-extension"
@@ -312,6 +314,22 @@ def validate_settings_section(provides: dict) -> dict | None:
         raise ManifestError(str(exc)) from exc
 
 
+def validate_public_endpoints(provides: dict) -> list[dict]:
+    """Compatibility wrapper translating the standalone helper's errors."""
+    try:
+        return _validate_public_endpoints(provides)
+    except PublicEndpointError as exc:
+        raise ManifestError(str(exc)) from exc
+
+
+def validate_notifications(provides: dict) -> list[dict]:
+    """Compatibility wrapper translating the standalone helper's errors."""
+    try:
+        return _validate_notifications(provides)
+    except NotificationError as exc:
+        raise ManifestError(str(exc)) from exc
+
+
 def _check_provides(data: dict) -> list[str]:
     """Validate core component types; unknown types are ignored (§2.4).
     Returns the normalized (aliased) list of component types present."""
@@ -350,6 +368,12 @@ def _check_provides(data: dict) -> list[str]:
     # One object, not a list: checked after the panel views it may name.
     if validate_settings_section(block) is not None:
         present.append("settings_section")
+    # SPEC 4.2.3 / 4.2.4 (draft 0.6): what the host publishes without a
+    # credential, and the kinds of notice the extension sends.
+    if validate_public_endpoints(block):
+        present.append("public_endpoints")
+    if validate_notifications(block):
+        present.append("notifications")
     return present
 
 

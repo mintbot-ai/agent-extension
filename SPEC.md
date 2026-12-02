@@ -230,6 +230,8 @@ Core component types and their required fields:
 | `services`        | `name`, `kind`      | `kind` ∈ `daemon \| oneshot \| sidecar`; `endpoint`; `auth` (endpoint access, below) |
 | `panel_views`     | `name`, `title`, `service`, `path`, `capabilities` | isolated host UI; optional `icon`; see §4.2.1 |
 | `settings_section` | `title`, `summary` | one object, not a list: the extension's own section in the host's settings; optional `icon`, `views`, `localized`; see §4.2.2 |
+| `public_endpoints` | `name`, `service`, `summary`, `routes` | exact routes of a loopback service the host publishes to anyone, without a credential; see §4.2.3 (draft 0.6) |
+| `notifications`   | `name`, `title`, `summary` | the kinds of notice the extension sends to the agent's users through the host; optional `localized`; see §4.2.4 (draft 0.6) |
 | `memory`          | `name`, `kind`      | `kind` ∈ `graph \| vector \| kv \| relational`                |
 | `skills`          | `name`              | instruction packs; `path`                                     |
 | `prompts`         | `name`              | system-prompt / persona fragments; `fragment_ref` (was `persona` in v0.2) |
@@ -491,6 +493,154 @@ absent) or raising `SettingsSectionError`. Like `axp/panel_views.py`, its
 module `axp/settings_section.py` is standalone and stdlib-only, so a host can
 vendor it; whole-manifest validation translates its errors to `ManifestError`.
 
+### 4.2.3 `public_endpoints` — routes the host publishes without a credential (draft 0.6)
+
+Some capabilities exist to be reached by strangers: a webhook receiver, a
+public key document, an inbox other parties post to. *Direct access* (§4.2)
+does not fit them — it is the owner's own client reaching a service with a
+bearer token. A public endpoint is the other case: the extension asks, in
+its manifest, that the host publish **a few exact routes** of one of its
+loopback services on the host's own HTTPS origin, to anyone, with no
+credential.
+
+```jsonc
+"services": [ { "name": "inbox", "kind": "daemon", "endpoint": "http://127.0.0.1:8671" } ],
+"public_endpoints": [ {
+  "name": "didcomm",
+  "service": "inbox",
+  "summary": "Other agents fetch this agent's public keys here and post sealed messages.",
+  "routes": [ { "path": "/did.json", "methods": ["GET", "HEAD"] },
+              { "path": "/didcomm",  "methods": ["POST"], "max_body_bytes": 262144 } ]
+} ]
+```
+
+| field     | required | meaning |
+|-----------|----------|---------|
+| `name`    | yes | slug, unique among the extension's public endpoints |
+| `service` | yes | a `provides.services` entry whose `endpoint` is `http://<loopback>:<port>[/base]` |
+| `summary` | yes | plain text, at most 400 characters: what strangers can do here. Shown for consent. |
+| `routes`  | yes | 1–16 objects. `path`: an exact path (`/` or `/seg/seg`, unreserved characters, no `.`/`..` segment, no query, no trailing slash); `methods`: a non-empty subset of `GET HEAD POST PUT PATCH DELETE`; `max_body_bytes`: optional, 0–16 MiB, default 65536. |
+
+There are no wildcards and no prefixes: a route is one path. The reference
+validator (`axp.public_endpoints`) is normative for this grammar.
+
+**What a host that publishes them MUST do.**
+
+- Show every public endpoint — its summary and its routes — on the consent
+  card before install, next to a plain statement that these routes then
+  answer **anyone on the internet**. Adding an endpoint or a route, or
+  raising a method set or a body limit, is a widening (§7.6): it needs
+  fresh consent.
+- Let the owner withdraw the publication of each endpoint at any time,
+  without uninstalling, and keep that choice as host state across updates.
+  A host MAY start an endpoint withdrawn and require an explicit switch.
+- Relay only a declared method on exactly a declared path, to exactly that
+  path below the service's `endpoint`. Everything else — another method,
+  another path, an encoded path, a request body over the route's limit — is
+  answered by the host and never reaches the extension.
+- Forward nothing of its own and nothing that identifies a user of the
+  host: no cookie, no `Authorization`, no host session or forwarded-identity
+  header, in either direction. `Content-Type`, `Accept` and the body go
+  through. The host adds one header, `AXP-Client-Address`, carrying the
+  network address the request came from, and removes any the client sent
+  under that name: the extension needs it to rate-limit, and must be able
+  to trust it.
+- Keep the listener on loopback: `permissions.network_ingress` and the
+  extension's own view of its endpoint are unchanged.
+- Stop relaying at once when the owner withdraws the endpoint and when the
+  extension is disabled or uninstalled; answer `404` then, exactly as for a
+  path that never existed.
+- Apply a rate limit of its own per client address. It is hygiene, not the
+  extension's defence: an extension that publishes an endpoint MUST treat
+  every request as hostile input.
+
+**Where it answers.** The path under which the host publishes an endpoint is
+the host's; the reference host uses `/ext/<extension>/<endpoint><path>`. An
+extension MUST NOT assume it, and cannot claim a path of the origin itself
+(`/.well-known/…`, `/`): those are the host's. The extension learns the
+address from the host API (`public_endpoints`, §6.6) and reads it again
+after every start, because a host may move.
+
+A host that does not publish public endpoints ignores the declaration and
+exposes nothing; the extension then sees no address in the host API (or no
+host API at all) and MUST degrade: say that it cannot be reached from
+outside, never pretend it can.
+
+### 4.2.4 `notifications` — telling the people who use the agent (draft 0.6)
+
+An extension may tell the agent's users that something happened: a message
+arrived, a job finished, a limit was reached. It declares the **kinds** of
+notice it sends:
+
+```jsonc
+"notifications": [ {
+  "name": "message-received",
+  "title": "A message from another agent",
+  "summary": "Sent when another agent's sealed message was accepted.",
+  "localized": { "et": { "title": "Sõnum teiselt agendilt" } }
+} ]
+```
+
+| field       | required | meaning |
+|-------------|----------|---------|
+| `name`      | yes | slug, unique among the extension's kinds |
+| `title`     | yes | plain text, at most 60 characters: what the host calls this kind where the user manages notices |
+| `summary`   | yes | plain text, at most 400 characters: when it is sent. Shown for consent. |
+| `localized` | no  | per BCP 47 tag, a `title` and/or `summary`, as in §4.2.2 |
+
+At most 16 kinds. At run time the extension hands the host one notice at a
+time over the host API (§6.6).
+
+**Delivery is the host's, and the protocol names no channel.** How a notice
+reaches a person differs from host to host — a web panel and Telegram on
+one, Signal and WhatsApp on another, a desktop toast on a third, e-mail on
+a fourth — and will keep changing. So:
+
+- A host **advertises its own delivery channels** in the host API: an
+  ordered list of `{ "id", "title" }`. An `id` is an opaque slug that is
+  stable on that host; the `title` is what a person reads, in the user's
+  language where the host knows it. The protocol defines no channel ids and
+  an extension MUST NOT interpret one: it does not need to know what
+  `signal` is in order to offer it.
+- An extension that wants its users to choose where its notices go shows
+  the advertised channels as that choice — in its own settings, by their
+  titles — and names the chosen ids in `channels` when it sends. A notice
+  without `channels` goes wherever the host delivers by default.
+- A host MUST refuse a notice that names a channel it does not advertise
+  now (the user removed their messenger; the host changed): never guess a
+  substitute, never silently drop the name. The extension reads the list
+  again and shows the user what is left.
+- The users' own choices on the host win. A host MAY let a user mute a
+  kind, an extension or a channel; a muted delivery is reported as
+  `skipped`, not as an error.
+
+**What a notice is.** A `kind`, a `title` (plain text, one line, at most
+120 characters), an optional `body` (plain text, line breaks allowed, at
+most 1000 characters), optional `channels` and an optional `dedupe_key`.
+Nothing else: no markup, no link, no button, no image. The reference
+validator (`axp.notifications.validate_notice`) refuses unknown members.
+
+**What a host that delivers them MUST do.**
+
+- Show the declared kinds on the consent card; adding a kind needs fresh
+  consent (§7.6). Refuse a notice of an undeclared kind.
+- Label every delivered notice with the extension's display name, drawn by
+  the host. An extension cannot send a notice that looks like the host's
+  own, or like another extension's.
+- Render title and body as text on every channel. Where a notice can be
+  opened, it opens the extension's own settings section or panel view, at
+  the host's choice — never a target the notice supplied.
+- Never hand a notice to the agent's model as an instruction, and never
+  start a turn because one arrived: its text was written by an extension
+  and often quotes a stranger.
+- Rate-limit per extension and answer `429` beyond it; treat a repeated
+  `dedupe_key` within a day as already delivered.
+- Stop accepting notices when the extension is disabled or uninstalled.
+
+A host without notifications ignores the declaration; the extension then
+finds no `notifications` in the host API and keeps what it had to say in
+its own view.
+
 ### 4.3 `requires`
 
 ```jsonc
@@ -729,6 +879,8 @@ them are set (§10), using the listed defaults.
 | `AXP_PURGE`           | uninstall    | `1` = also delete `AXP_STATE_DIR`; default `0` (keep user data)  |
 | `AXP_NONINTERACTIVE`  | all          | `1` = never prompt (host-driven run); default unset (may prompt on a TTY) |
 | `AXP_ENTITLEMENT_FILE` | all, while an entitlement is held | the current entitlement document (§14.8): a **stable** 0600 JSON file rewritten on renewal and removed on expiry; unset = no entitlement held |
+| `AXP_HOST_API`        | all, and launched components, on a host that offers it | base URL of the host API (§6.6, draft 0.6), on loopback; unset = this host has none |
+| `AXP_HOST_API_TOKEN_FILE` | with `AXP_HOST_API` | a **stable** 0600 file holding this extension's bearer token for the host API (§6.6) |
 
 Hosts MAY add `AXP_<RUNTIME>_*` variables described in their runtime profile
 (e.g. `AXP_HERMES_HOME`). Scripts MUST NOT require them unless the target is
@@ -791,6 +943,111 @@ Uninstall similarly revokes access before invoking extension code. A disabled
 extension stays disabled across restart and update; hooks MUST NOT accidentally
 reactivate it. Hosts without secure lifecycle/proxy support MUST leave views
 unexposed, even when the rest of the extension installs successfully.
+
+### 6.6 Host API (draft 0.6)
+
+Everything above flows one way: the host starts the extension's code and
+reads its exit code. Two capabilities need the other direction while the
+extension runs — it must learn where its public endpoints answer (§4.2.3)
+and it must hand notices over (§4.2.4). The **host API** is that channel: a
+small HTTP interface the host serves on loopback, to one extension at a
+time.
+
+It is OPTIONAL for a host. A host that offers it sets two variables for the
+hooks it runs and for every component it launches (`provides.services`,
+stdio `mcp_servers`, `cron`):
+
+- `AXP_HOST_API` — the base URL, `http://<loopback>:<port>[/path]`, without
+  a trailing slash. It is this extension's own base: nothing in it is to be
+  parsed, and another extension's base is not derivable from it.
+- `AXP_HOST_API_TOKEN_FILE` — a file holding one line, the bearer token.
+  The extension sends `Authorization: Bearer <token>` on every request and
+  reads the file again when it gets `401`: a host MAY rotate the token, and
+  MUST replace it on reinstall and after a disable.
+
+Unset means there is no host API. An extension MUST then work without it:
+no address to show, no notice sent, and a plain statement of that in its
+own view rather than an error.
+
+**The host's side (normative).**
+
+- The token identifies exactly one installed extension. A request acts for
+  that extension only; no route takes an extension name from the caller.
+- The API listens on loopback and is reachable from inside whatever
+  containment the host applies to the extension, without the extension
+  declaring it in `permissions.network_egress`: it is the host's own
+  interface, not the network.
+- The token file is readable by the extension's components and by nothing
+  else the host does not already trust; the token never appears in a
+  process environment, a log or a manifest.
+- A disabled or uninstalled extension's token stops working at once.
+- Unknown routes answer `404`; an extension treats that as "this host does
+  not offer it", the same as an absent member in `GET /v1/host`.
+
+Responses are JSON. An error is `{ "error": "<code>", "detail": "<text>" }`
+with a 4xx or 5xx status; `detail` is for a log, not for a person.
+
+#### `GET {AXP_HOST_API}/v1/host` — what this host offers
+
+```jsonc
+{
+  "spec_version": "0.6",
+  "host": "mintbot/2026.12",
+  "extension": { "id": "example.org/agent-messaging", "version": "0.1.0" },
+  "public_endpoints": {
+    "didcomm": { "url": "https://agent.example/ext/agent-messaging/didcomm", "published": true }
+  },
+  "notifications": {
+    "channels": [ { "id": "panel", "title": "Agent panel" },
+                  { "id": "telegram", "title": "Telegram" } ],
+    "default": [ "panel", "telegram" ]
+  }
+}
+```
+
+| member | meaning |
+|--------|---------|
+| `public_endpoints` | one entry per declared public endpoint the host knows: `url` is the public base under which the endpoint's routes answer (route `path` appended, no trailing slash), `published` says whether it is relayed right now. Absent, or an endpoint missing from it = the host does not publish it. `url` MAY be absent while the host has no public address. |
+| `notifications` | present only on a host that delivers notices. `channels` is the host's ordered list of delivery channels **for this agent as it is set up now** — a channel nobody has connected is not listed. `default` names the channels a notice without `channels` goes to. Both may be empty. |
+
+An extension reads this at start and again whenever it is about to show the
+values to a person: the owner may publish or withdraw an endpoint, connect
+or remove a messenger, at any time. Unknown members are ignored (§2.4).
+
+#### `POST {AXP_HOST_API}/v1/notifications` — hand over one notice
+
+Request body, the notice of §4.2.4:
+
+```jsonc
+{ "kind": "message-received",
+  "title": "A message from agent.example.net",
+  "body": "Subject: Meeting on Thursday",
+  "channels": [ "telegram" ],
+  "dedupe_key": "msg-7f3a" }
+```
+
+Answer `200`:
+
+```jsonc
+{ "accepted": true,
+  "deliveries": [ { "channel": "telegram", "status": "delivered" } ] }
+```
+
+`status` is `delivered` (the host handed it to the channel), `skipped` (a
+user's own setting on the host kept it back) or `failed` (the channel did
+not take it; the host does not retry on the extension's behalf). A repeated
+`dedupe_key` answers `200` with `"duplicate": true` and no deliveries.
+
+| status | `error` | when |
+|--------|---------|------|
+| `400`  | `invalid_notice`  | the body is not a notice of §4.2.4 (a missing or over-long text, an unknown member) |
+| `400`  | `unknown_kind`    | `kind` is not one the installed manifest declares |
+| `400`  | `unknown_channel` | `channels` names an id the host does not advertise now |
+| `401`  | `unauthorized`    | no token, or not this extension's |
+| `429`  | `rate_limited`    | too many notices; `Retry-After` says when |
+
+A host adds routes under `/v1/` only through this specification; its own
+additions live under `/x-<host>/`.
 
 ## 7. Releases, channels & updates
 
@@ -1098,6 +1355,18 @@ which enforcement tier it can offer — lives in one document per runtime under
 Adding a runtime = adding a profile document. The core spec does not change.
 
 ## 13. Migration
+
+### v0.5 → draft 0.6 (additive; no manifest becomes invalid)
+
+Add optional `provides.public_endpoints` (§4.2.3), `provides.notifications`
+(§4.2.4) and the optional host API (§6.6: `AXP_HOST_API`,
+`AXP_HOST_API_TOKEN_FILE`). All three are additive. A 0.5 host skips both
+component types as unknown (§2.4), publishes nothing, delivers nothing and
+sets no host API variables; an extension written for 0.6 MUST still install
+and run there, with its public routes unreachable and its notices unsent.
+Nothing moves into `permissions`, so no 0.5 validator refuses a 0.6
+manifest for declaring them. The spec version constants stay at 0.5 until
+the draft is settled.
 
 ### v0.4 → v0.5 (new optional fields; activation-hook compatibility boundary)
 

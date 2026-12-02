@@ -2,6 +2,14 @@
 
 ## unreleased — draft 0.5
 
+- Draft 0.6: add optional `provides.public_endpoints` (exact routes of a
+  loopback service the host publishes to anyone, without a credential),
+  `provides.notifications` (kinds of notice an extension sends to the agent's
+  users; the host advertises its own delivery channels and the protocol names
+  none) and the optional host API (`AXP_HOST_API`, `AXP_HOST_API_TOKEN_FILE`;
+  `GET /v1/host`, `POST /v1/notifications`). Standalone, vendorable validators
+  `axp.public_endpoints` and `axp.notifications`. Additive: 0.5 hosts ignore
+  all three; version constants unchanged while the draft settles.
 - Add opt-in `axp init --template skill|cli|mcp|service`: runnable minimal POSIX
   projects, explicit local package allowlists and `axp.toml`; manifest-only init
   remains unchanged. Preflight scaffold collisions; refuse symlink destinations.

@@ -348,7 +348,9 @@ MUST ignore it and MUST NOT expose its service or manufacture a direct link.
   Validators MUST reject rather than normalize invalid values.
 - `capabilities` MUST be a list of strings (possibly empty). `pin` means the
   host may offer a view pinned beside conversation; `fullscreen` means it may
-  offer an expanded presentation. Unknown strings MUST be ignored, not cause
+  offer an expanded presentation; `inline` means the view may stand in place
+  within the host's own page (its settings section) rather than in a window
+  of its own, see *Presentation hints*. Unknown strings MUST be ignored, not cause
   rejection or grant extra privileges. These are presentation hints, not
   permission grants or a requirement to implement a particular layout.
 
@@ -416,6 +418,15 @@ loads: `axp_lang`, the BCP 47 tag of the user's interface language, and
 `axp_theme`, `light` or `dark`. They are hints: a view MUST work without
 them and MUST ignore values it does not know; a host MUST NOT put a
 credential, an identifier of the user or anything else there.
+
+A host that shows a view with the `inline` capability in place adds
+`axp_embed=inline`. Such a view SHOULD keep no surface or outer margin of its
+own and SHOULD tell the host how tall its content is, since a frame cannot
+grow with its page: `parent.postMessage({axp: "view-height", height: <CSS
+pixels>}, "*")`, again whenever the height changes. The host MUST take that
+message only from the view's own frame, MUST read nothing but the number,
+and MUST bound it; the isolation rules above are unchanged, and a host that
+does not show views in place simply opens the view as any other.
 
 A service MAY use the existing `auth: {scheme: bearer, token_file: state:...}`
 contract. The host reads the extension-owned token securely within its state

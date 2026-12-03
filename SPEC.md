@@ -403,6 +403,20 @@ not as a general CORS exemption. Use `Referrer-Policy: no-referrer` and
 from logs. Revocation, expiry, principal access loss, disable and uninstall
 MUST revoke access and close existing WebSockets, not just reject new ones.
 
+**Content policy.** A host MAY show a view under a content security policy
+that runs only scripts fetched from the view's own subtree (the reference
+host does). A view therefore MUST NOT depend on script written into its
+document or into attributes: its scripts are files of the subtree. A page
+that breaks this is not refused, it simply stays inert, so a publisher tests
+the view in a host, not only its API.
+
+**Presentation hints.** A view cannot see the host's document from inside
+its isolation. A host MAY append two query parameters to the entry URL it
+loads: `axp_lang`, the BCP 47 tag of the user's interface language, and
+`axp_theme`, `light` or `dark`. They are hints: a view MUST work without
+them and MUST ignore values it does not know; a host MUST NOT put a
+credential, an identifier of the user or anything else there.
+
 A service MAY use the existing `auth: {scheme: bearer, token_file: state:...}`
 contract. The host reads the extension-owned token securely within its state
 scope and injects it only on the upstream hop, replacing any client header.

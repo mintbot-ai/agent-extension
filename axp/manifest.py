@@ -28,6 +28,7 @@ from datetime import datetime
 from typing import Any, Mapping, NoReturn
 
 from . import versions
+from .agent_turns import AgentTurnError, validate_agent_turns as _validate_agent_turns
 from .notifications import NotificationError, validate_notifications as _validate_notifications
 from .panel_views import PanelViewError, validate_panel_views as _validate_panel_views
 from .public_endpoints import PublicEndpointError, validate_public_endpoints as _validate_public_endpoints
@@ -330,6 +331,14 @@ def validate_notifications(provides: dict) -> list[dict]:
         raise ManifestError(str(exc)) from exc
 
 
+def validate_agent_turns(provides: dict) -> list[dict]:
+    """Compatibility wrapper translating the standalone helper's errors."""
+    try:
+        return _validate_agent_turns(provides)
+    except AgentTurnError as exc:
+        raise ManifestError(str(exc)) from exc
+
+
 def _check_provides(data: dict) -> list[str]:
     """Validate core component types; unknown types are ignored (§2.4).
     Returns the normalized (aliased) list of component types present."""
@@ -374,6 +383,9 @@ def _check_provides(data: dict) -> list[str]:
         present.append("public_endpoints")
     if validate_notifications(block):
         present.append("notifications")
+    # SPEC 4.2.5 (draft 0.6): the sources whose texts start a turn of the agent.
+    if validate_agent_turns(block):
+        present.append("agent_turns")
     return present
 
 

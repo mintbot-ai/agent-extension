@@ -232,6 +232,7 @@ Core component types and their required fields:
 | `settings_section` | `title`, `summary` | one object, not a list: the extension's own section in the host's settings; optional `icon`, `views`, `localized`; see §4.2.2 |
 | `public_endpoints` | `name`, `service`, `summary`, `routes` | exact routes of a loopback service the host publishes to anyone, without a credential; see §4.2.3 (draft 0.6) |
 | `notifications`   | `name`, `title`, `summary` | the kinds of notice the extension sends to the agent's users through the host; optional `localized`; see §4.2.4 (draft 0.6) |
+| `agent_turns`     | `name`, `title`, `summary` | the sources whose texts the extension hands to the agent as a turn, and whose answer it reads back; optional `localized`; see §4.2.5 (draft 0.6) |
 | `memory`          | `name`, `kind`      | `kind` ∈ `graph \| vector \| kv \| relational`                |
 | `skills`          | `name`              | instruction packs; `path`                                     |
 | `prompts`         | `name`              | system-prompt / persona fragments; `fragment_ref` (was `persona` in v0.2) |
@@ -672,6 +673,104 @@ A host without notifications ignores the declaration; the extension then
 finds no `notifications` in the host API and keeps what it had to say in
 its own view.
 
+### 4.2.5 `agent_turns` — handing a text to the agent (draft 0.6)
+
+A notice (§4.2.4) is told to people and never reaches the agent's model.
+Some extensions exist for the opposite: a text from a party the agent's
+users chose to trust — another agent of theirs, a device, a service —
+should wake the agent, which acts on it and answers. Such an extension
+declares the **sources** it hands texts over from:
+
+```jsonc
+"agent_turns": [ {
+  "name": "trusted-agent",
+  "title": "Messages from trusted agents",
+  "summary": "A message from an agent you listed as trusted starts a turn of this agent; its answer is sent back to that agent.",
+  "localized": { "et": { "title": "Usaldusagentide sõnumid" } }
+} ]
+```
+
+| field       | required | meaning |
+|-------------|----------|---------|
+| `name`      | yes | slug, unique among the extension's sources |
+| `title`     | yes | plain text, at most 60 characters: what the host calls this source |
+| `summary`   | yes | plain text, at most 400 characters: whose texts start a turn, and where the answer goes. Shown for consent. |
+| `localized` | no  | per BCP 47 tag, a `title` and/or `summary`, as in §4.2.2 |
+
+At most 8 sources. At run time the extension hands the host one text at a
+time over the host API (§6.6) and reads the turn's answer back.
+
+This is the widest thing an extension can ask of a host short of `root`:
+whoever the extension lets through speaks to the agent with the agent's own
+tools at hand. The protocol therefore splits the duty in two.
+
+**What the extension MUST do.**
+
+- Hand over a text only from a party the agent's users **named themselves**,
+  one by one, in the extension's own settings. No default entry, no
+  wildcard, no "everyone who knows the address", nobody added because a
+  message asked for it.
+- Authenticate that party for **this very text** before handing it over (a
+  signature it verified, a channel it terminates) and say in `from` who that
+  is. A text it could not authenticate is at most a notice (§4.2.4).
+- Ask the list again at the moment of handing over: a party the users took
+  off it a minute ago no longer starts a turn.
+- Keep a bound of its own on automatic exchanges with one party (two agents
+  that answer each other never stop by themselves) and stop at it.
+
+**What a turn is.** A `source`, a `thread`, a `from`, a `text`, optional
+`instructions`, an optional `model` and an optional `project`:
+
+| member | meaning |
+|--------|---------|
+| `source` | a declared source's `name` |
+| `thread` | plain text, one line, at most 120 characters: the extension's own key for the exchange. Texts of one thread are turns of one conversation, so the agent sees what it already did and said; a new thread opens a new conversation. Opaque to the host. |
+| `from` | plain text, one line, at most 200 characters: who the text is from, as the extension authenticated it |
+| `text` | plain text, line breaks allowed, at most 20 000 characters: what that party wrote |
+| `instructions` | optional plain text, line breaks allowed, at most 2000 characters: the extension's own words about the exchange — what becomes of the answer, when not to answer. Written by the extension, never copied from the party. |
+| `model`, `project` | optional: an id the host advertises now (below). Absent leaves the choice to the host. |
+
+Nothing else: no attachment, no tool selection, no system prompt, no
+markup. The reference validator (`axp.agent_turns.validate_turn`) refuses
+unknown members.
+
+**How a turn runs is the host's, and the protocol names no model.** A host
+MAY advertise, in the host API, the models and the projects (working
+contexts, however it calls them) a turn can run in: two ordered lists of
+`{ "id", "title" }`. An `id` is an opaque string, stable on that host; the
+`title` is what a person reads. An extension that lets its users choose
+shows the advertised entries by their titles, per trusted party if it
+likes, and names the chosen id when it hands a text over. It MUST NOT
+interpret an id. A host MUST refuse a turn that names an id it does not
+advertise now — never guess a substitute — and the extension then falls
+back to naming none and tells the user their choice is gone.
+
+**What a host that runs them MUST do.**
+
+- Show the declared sources on the consent card, as prominently as `root`:
+  the summary says whose words will move the agent. Adding a source needs
+  fresh consent (§7.6). Refuse a turn of an undeclared source.
+- Frame the text in the host's own words before the model sees it: that it
+  came from the extension (by its display name, drawn by the host), from
+  `from`, and that no user of the agent typed it. `instructions` are placed
+  inside that frame and attributed to the extension; neither text can close
+  the frame or pose as the host or a user.
+- Keep the conversation where the agent's users see their other
+  conversations, **marked** as started by the extension and for whom, so
+  nobody mistakes it for one of their own. A user can read it, stop a
+  running turn and take it over; from then on it is theirs, and the turn's
+  status says `stopped`.
+- Run one turn of a conversation at a time; answer `409` while one runs.
+- Hand the turn's answer — the agent's closing text, nothing of its
+  reasoning or tool output — back to the extension that started it, and to
+  no other.
+- Stop accepting turns when the extension is disabled or uninstalled.
+
+A host MAY bound how many turns an extension starts and answer `429`
+beyond it; it need not. A host without agent turns ignores the declaration;
+the extension then finds no `agent_turns` in the host API and tells people
+about such texts as it tells them about any other (§4.2.4).
+
 ### 4.3 `requires`
 
 ```jsonc
@@ -978,9 +1077,10 @@ unexposed, even when the rest of the extension installs successfully.
 ### 6.6 Host API (draft 0.6)
 
 Everything above flows one way: the host starts the extension's code and
-reads its exit code. Two capabilities need the other direction while the
-extension runs — it must learn where its public endpoints answer (§4.2.3)
-and it must hand notices over (§4.2.4). The **host API** is that channel: a
+reads its exit code. Three capabilities need the other direction while the
+extension runs — it must learn where its public endpoints answer (§4.2.3),
+it must hand notices over (§4.2.4) and it must hand texts to the agent and
+read the answers (§4.2.5). The **host API** is that channel: a
 small HTTP interface the host serves on loopback, to one extension at a
 time.
 
@@ -1033,6 +1133,11 @@ with a 4xx or 5xx status; `detail` is for a log, not for a person.
                   { "id": "telegram", "title": "Telegram" } ],
     "default": [ "panel", "telegram" ],
     "choice": "host"
+  },
+  "agent_turns": {
+    "models": [ { "id": "proxy:large", "title": "Large (host credit)" } ],
+    "projects": [ { "id": "main", "title": "General" },
+                  { "id": "7f3a9c", "title": "Shop" } ]
   }
 }
 ```
@@ -1041,6 +1146,7 @@ with a 4xx or 5xx status; `detail` is for a log, not for a person.
 |--------|---------|
 | `public_endpoints` | one entry per declared public endpoint the host knows: `url` is the public base under which the endpoint's routes answer (route `path` appended, no trailing slash), `published` says whether it is relayed right now. Absent, or an endpoint missing from it = the host does not publish it. `url` MAY be absent while the host has no public address. |
 | `notifications` | present only on a host that delivers notices. `channels` is the host's ordered list of delivery channels **for this agent as it is set up now** — a channel nobody has connected is not listed. `default` names the channels a notice without `channels` goes to. Both may be empty. `choice` is optional: `"host"` when the users choose on the host where this extension's notices go (`default` is then that choice, and an extension offers none of its own, §4.2.4); absent, or any other value, leaves the choice to the extension. |
+| `agent_turns` | present only on a host that runs turns for this extension (§4.2.5). `models` and `projects` are the host's ordered lists of what a turn can run in **as the agent is set up now**; either may be empty or absent, and the host then chooses. A host whose users have switched projects off lists none. |
 
 An extension reads this at start and again whenever it is about to show the
 values to a person: the owner may publish or withdraw an endpoint, connect
@@ -1079,6 +1185,54 @@ take its `dedupe_key` again.
 | `400`  | `unknown_channel` | `channels` names an id the host does not advertise now |
 | `401`  | `unauthorized`    | no token, or not this extension's |
 | `429`  | `rate_limited`    | too many notices; `Retry-After` says when |
+
+#### `POST {AXP_HOST_API}/v1/agent-turns` — hand one text to the agent
+
+Request body, the turn of §4.2.5:
+
+```jsonc
+{ "source": "trusted-agent",
+  "thread": "c0ffee-41",
+  "from": "agent.example.net",
+  "text": "Is the nightly build green?",
+  "instructions": "Your answer is sent back to agent.example.net as a message.",
+  "model": "proxy:large",
+  "project": "7f3a9c" }
+```
+
+Answer `202`: the turn was admitted and runs on.
+
+```jsonc
+{ "accepted": true, "turn": "t-5b1e0c9a" }
+```
+
+Admission is at most once: after a transport error the extension does not
+know whether the turn started, and MUST NOT hand the same text over again
+by itself — the agent may already be acting on it.
+
+| status | `error` | when |
+|--------|---------|------|
+| `400`  | `invalid_turn`    | the body is not a turn of §4.2.5 (a missing or over-long text, an unknown member) |
+| `400`  | `unknown_source`  | `source` is not one the installed manifest declares |
+| `400`  | `unknown_model`   | `model` names an id the host does not advertise now |
+| `400`  | `unknown_project` | `project` names an id the host does not advertise now |
+| `401`  | `unauthorized`    | no token, or not this extension's |
+| `409`  | `busy`            | the thread's conversation is running a turn: hand the text over again when that one has ended |
+| `429`  | `rate_limited`    | the host bounds turns and this is one too many; `Retry-After` says when |
+
+#### `GET {AXP_HOST_API}/v1/agent-turns/{turn}` — how the turn ended
+
+```jsonc
+{ "turn": "t-5b1e0c9a", "status": "done", "reply": "Green since 02:10 UTC." }
+```
+
+`status` is `running`, `done` (`reply` is the agent's closing text, plain
+text or Markdown as the agent wrote it), `stopped` (a user stopped the turn
+or took the conversation over: there is no answer to pass on, and none
+will come) or `failed` (the turn ended without an answer). A host keeps an
+ended turn readable for at least an hour; an unknown or forgotten id, or
+another extension's, answers `404`. The extension polls at a pace of its
+own — a turn takes seconds to many minutes.
 
 A host adds routes under `/v1/` only through this specification; its own
 additions live under `/x-<host>/`.
@@ -1393,11 +1547,12 @@ Adding a runtime = adding a profile document. The core spec does not change.
 ### v0.5 → draft 0.6 (additive; no manifest becomes invalid)
 
 Add optional `provides.public_endpoints` (§4.2.3), `provides.notifications`
-(§4.2.4) and the optional host API (§6.6: `AXP_HOST_API`,
-`AXP_HOST_API_TOKEN_FILE`). All three are additive. A 0.5 host skips both
-component types as unknown (§2.4), publishes nothing, delivers nothing and
-sets no host API variables; an extension written for 0.6 MUST still install
-and run there, with its public routes unreachable and its notices unsent.
+(§4.2.4), `provides.agent_turns` (§4.2.5) and the optional host API (§6.6:
+`AXP_HOST_API`, `AXP_HOST_API_TOKEN_FILE`). All four are additive. A 0.5
+host skips the three component types as unknown (§2.4), publishes nothing,
+delivers nothing, starts no turn and sets no host API variables; an
+extension written for 0.6 MUST still install and run there, with its public
+routes unreachable, its notices unsent and the agent never woken.
 Nothing moves into `permissions`, so no 0.5 validator refuses a 0.6
 manifest for declaring them. The spec version constants stay at 0.5 until
 the draft is settled.

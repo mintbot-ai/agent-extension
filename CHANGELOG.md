@@ -16,6 +16,13 @@
   reported for every channel a notice was for that the users kept back; a
   notice whose every delivery failed may be handed over again under the same
   `dedupe_key`.
+- Draft 0.6: add optional `provides.agent_turns` (the sources whose texts an
+  extension hands to the agent as a turn -- a party the users named as
+  trusted and the extension authenticated) with host API routes
+  `POST /v1/agent-turns` and `GET /v1/agent-turns/{turn}`; the host frames
+  the text, marks the conversation, returns the agent's answer and may
+  advertise models and projects as opaque ids. Standalone, vendorable
+  validator `axp.agent_turns`. Additive: hosts without it ignore it.
 - Add opt-in `axp init --template skill|cli|mcp|service`: runnable minimal POSIX
   projects, explicit local package allowlists and `axp.toml`; manifest-only init
   remains unchanged. Preflight scaffold collisions; refuse symlink destinations.

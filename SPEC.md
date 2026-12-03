@@ -631,13 +631,19 @@ a fourth — and will keep changing. So:
   the advertised channels as that choice — in its own settings, by their
   titles — and names the chosen ids in `channels` when it sends. A notice
   without `channels` goes wherever the host delivers by default.
+- A host that lets its users choose where each extension's notices go says
+  so in the host API (`"choice": "host"`, §6.6). An extension on such a host
+  SHOULD NOT offer a choice of its own and SHOULD send its notices without
+  `channels`: one question asked in two places gets two answers, and the
+  host's is the one that holds. A named channel still only narrows it.
 - A host MUST refuse a notice that names a channel it does not advertise
   now (the user removed their messenger; the host changed): never guess a
   substitute, never silently drop the name. The extension reads the list
   again and shows the user what is left.
 - The users' own choices on the host win. A host MAY let a user mute a
   kind, an extension or a channel; a muted delivery is reported as
-  `skipped`, not as an error.
+  `skipped`, not as an error. That covers every channel the notice was for:
+  each one it named, or each advertised one when it named none.
 
 **What a notice is.** A `kind`, a `title` (plain text, one line, at most
 120 characters), an optional `body` (plain text, line breaks allowed, at
@@ -1025,7 +1031,8 @@ with a 4xx or 5xx status; `detail` is for a log, not for a person.
   "notifications": {
     "channels": [ { "id": "panel", "title": "Agent panel" },
                   { "id": "telegram", "title": "Telegram" } ],
-    "default": [ "panel", "telegram" ]
+    "default": [ "panel", "telegram" ],
+    "choice": "host"
   }
 }
 ```
@@ -1033,7 +1040,7 @@ with a 4xx or 5xx status; `detail` is for a log, not for a person.
 | member | meaning |
 |--------|---------|
 | `public_endpoints` | one entry per declared public endpoint the host knows: `url` is the public base under which the endpoint's routes answer (route `path` appended, no trailing slash), `published` says whether it is relayed right now. Absent, or an endpoint missing from it = the host does not publish it. `url` MAY be absent while the host has no public address. |
-| `notifications` | present only on a host that delivers notices. `channels` is the host's ordered list of delivery channels **for this agent as it is set up now** — a channel nobody has connected is not listed. `default` names the channels a notice without `channels` goes to. Both may be empty. |
+| `notifications` | present only on a host that delivers notices. `channels` is the host's ordered list of delivery channels **for this agent as it is set up now** — a channel nobody has connected is not listed. `default` names the channels a notice without `channels` goes to. Both may be empty. `choice` is optional: `"host"` when the users choose on the host where this extension's notices go (`default` is then that choice, and an extension offers none of its own, §4.2.4); absent, or any other value, leaves the choice to the extension. |
 
 An extension reads this at start and again whenever it is about to show the
 values to a person: the owner may publish or withdraw an endpoint, connect
@@ -1061,7 +1068,9 @@ Answer `200`:
 `status` is `delivered` (the host handed it to the channel), `skipped` (a
 user's own setting on the host kept it back) or `failed` (the channel did
 not take it; the host does not retry on the extension's behalf). A repeated
-`dedupe_key` answers `200` with `"duplicate": true` and no deliveries.
+`dedupe_key` answers `200` with `"duplicate": true` and no deliveries. A
+notice whose every attempted delivery `failed` reached nobody: a host SHOULD
+take its `dedupe_key` again.
 
 | status | `error` | when |
 |--------|---------|------|

@@ -10,6 +10,12 @@
   `GET /v1/host`, `POST /v1/notifications`). Standalone, vendorable validators
   `axp.public_endpoints` and `axp.notifications`. Additive: 0.5 hosts ignore
   all three; version constants unchanged while the draft settles.
+- Draft 0.6 host API: optional `notifications.choice` (`"host"` when the
+  users choose on the host where an extension's notices go: the extension
+  then offers no choice of its own and names no channels); `skipped` is
+  reported for every channel a notice was for that the users kept back; a
+  notice whose every delivery failed may be handed over again under the same
+  `dedupe_key`.
 - Add opt-in `axp init --template skill|cli|mcp|service`: runnable minimal POSIX
   projects, explicit local package allowlists and `axp.toml`; manifest-only init
   remains unchanged. Preflight scaffold collisions; refuse symlink destinations.

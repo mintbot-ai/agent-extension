@@ -23,6 +23,12 @@
   the text, marks the conversation, returns the agent's answer and may
   advertise models and projects as opaque ids. Standalone, vendorable
   validator `axp.agent_turns`. Additive: hosts without it ignore it.
+- Draft 0.6 agent turns: a model the host advertises may carry `efforts`
+  (opaque `{id, title}`, weakest first) and a turn may name one with its
+  model as `effort`; a host refuses an effort it does not advertise for that
+  model (`400 unknown_effort`). `axp.agent_turns.validate_turn` takes
+  `efforts=` and returns `effort`. Additive: an extension names an effort
+  only where the host advertises one.
 - Add opt-in `axp init --template skill|cli|mcp|service`: runnable minimal POSIX
   projects, explicit local package allowlists and `axp.toml`; manifest-only init
   remains unchanged. Preflight scaffold collisions; refuse symlink destinations.

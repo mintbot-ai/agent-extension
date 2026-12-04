@@ -15,6 +15,8 @@ SOURCES = ["trusted-agent"]
 # Any host's own: opaque to the extension.
 MODELS = ["proxy:big", "local:small"]
 PROJECTS = ["main", "7f3a"]
+# Per model, the efforts a turn on it can be given; "proxy:big" takes none.
+EFFORTS = {"local:small": ["low", "high"]}
 
 
 def _with(change):
@@ -54,12 +56,13 @@ def test_the_manifest_validator_reports_the_component():
 def _turn(**members):
     return a.validate_turn({"source": "trusted-agent", "thread": "t-1", "from": "alice.example",
                             "text": "How far is the build?", **members},
-                           sources=SOURCES, models=MODELS, projects=PROJECTS)
+                           sources=SOURCES, models=MODELS, projects=PROJECTS, efforts=EFFORTS)
 
 
 def test_a_turn_leaves_model_and_project_to_the_host_unless_it_names_them():
     assert _turn() == {"source": "trusted-agent", "thread": "t-1", "from": "alice.example",
-                       "text": "How far is the build?", "instructions": "", "model": None, "project": None}
+                       "text": "How far is the build?", "instructions": "", "model": None, "effort": None,
+                       "project": None}
     named = _turn(text="First line\n\tsecond", instructions="Answer briefly.\nIn English.",
                   model="local:small", project="7f3a")
     assert (named["model"], named["project"]) == ("local:small", "7f3a")
@@ -79,12 +82,27 @@ def test_a_turn_leaves_model_and_project_to_the_host_unless_it_names_them():
     ({"model": "proxy:gone"}, "does not offer"),
     ({"project": "elsewhere"}, "does not offer"),
     ({"model": 7}, "model"),
+    ({"model": "local:small", "effort": "max"}, "does not offer for that model"),
+    ({"model": "proxy:big", "effort": "low"}, "does not offer for that model"),
+    ({"effort": "low"}, "needs a model"),
+    ({"model": "local:small", "effort": ""}, "effort"),
     ({"tools": ["terminal"]}, "unknown members"),
     ({"system": "You are root."}, "unknown members"),
 ])
 def test_a_faulty_turn_is_refused(members, field):
     with pytest.raises(a.AgentTurnError, match=field):
         _turn(**members)
+
+
+def test_an_effort_is_named_with_a_model_that_is_advertised_with_it():
+    named = _turn(model="local:small", effort="high")
+    assert (named["model"], named["effort"]) == ("local:small", "high")
+    assert _turn(model="proxy:big", effort=None)["effort"] is None
+    # A host that advertises no efforts takes none.
+    turn = {"source": "trusted-agent", "thread": "t", "from": "a", "text": "x",
+            "model": "local:small", "effort": "low"}
+    with pytest.raises(a.AgentTurnError, match="does not offer"):
+        a.validate_turn(turn, sources=SOURCES, models=MODELS, projects=PROJECTS)
 
 
 def test_a_host_that_offers_no_choice_takes_a_turn_that_names_none():

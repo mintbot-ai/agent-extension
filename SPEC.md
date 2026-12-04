@@ -719,7 +719,8 @@ tools at hand. The protocol therefore splits the duty in two.
   that answer each other never stop by themselves) and stop at it.
 
 **What a turn is.** A `source`, a `thread`, a `from`, a `text`, optional
-`instructions`, an optional `model` and an optional `project`:
+`instructions`, an optional `model`, an optional `effort` and an optional
+`project`:
 
 | member | meaning |
 |--------|---------|
@@ -729,6 +730,7 @@ tools at hand. The protocol therefore splits the duty in two.
 | `text` | plain text, line breaks allowed, at most 20 000 characters: what that party wrote |
 | `instructions` | optional plain text, line breaks allowed, at most 2000 characters: the extension's own words about the exchange — what becomes of the answer, when not to answer. Written by the extension, never copied from the party. |
 | `model`, `project` | optional: an id the host advertises now (below). Absent leaves the choice to the host. |
+| `effort` | optional, only with `model`: an effort id the host advertises now for that model (below). Absent leaves the choice to the host. |
 
 Nothing else: no attachment, no tool selection, no system prompt, no
 markup. The reference validator (`axp.agent_turns.validate_turn`) refuses
@@ -738,12 +740,17 @@ unknown members.
 MAY advertise, in the host API, the models and the projects (working
 contexts, however it calls them) a turn can run in: two ordered lists of
 `{ "id", "title" }`. An `id` is an opaque string, stable on that host; the
-`title` is what a person reads. An extension that lets its users choose
-shows the advertised entries by their titles, per trusted party if it
-likes, and names the chosen id when it hands a text over. It MUST NOT
-interpret an id. A host MUST refuse a turn that names an id it does not
-advertise now — never guess a substitute — and the extension then falls
-back to naming none and tells the user their choice is gone.
+`title` is what a person reads. A model entry MAY carry `efforts`, an
+ordered list of `{ "id", "title" }` too, weakest first: how hard the model
+can be asked to reason on a turn (a reasoning effort, a thinking budget —
+the host's words). A model without `efforts` takes no such choice. An
+extension that lets its users choose shows the advertised entries by their
+titles, per trusted party if it likes, and names the chosen id when it hands
+a text over; an effort only together with the model it was advertised for.
+It MUST NOT interpret an id. A host MUST refuse a turn that names an id it
+does not advertise now — never guess a substitute — and the extension then
+falls back to naming none (for an effort: the model without it) and tells
+the user their choice is gone.
 
 **What a host that runs them MUST do.**
 
@@ -1135,7 +1142,10 @@ with a 4xx or 5xx status; `detail` is for a log, not for a person.
     "choice": "host"
   },
   "agent_turns": {
-    "models": [ { "id": "proxy:large", "title": "Large (host credit)" } ],
+    "models": [ { "id": "proxy:large", "title": "Large (host credit)" },
+                { "id": "own:reasoner", "title": "Reasoner (own key)",
+                  "efforts": [ { "id": "low", "title": "Low" },
+                               { "id": "high", "title": "High" } ] } ],
     "projects": [ { "id": "main", "title": "General" },
                   { "id": "7f3a9c", "title": "Shop" } ]
   }
@@ -1146,7 +1156,7 @@ with a 4xx or 5xx status; `detail` is for a log, not for a person.
 |--------|---------|
 | `public_endpoints` | one entry per declared public endpoint the host knows: `url` is the public base under which the endpoint's routes answer (route `path` appended, no trailing slash), `published` says whether it is relayed right now. Absent, or an endpoint missing from it = the host does not publish it. `url` MAY be absent while the host has no public address. |
 | `notifications` | present only on a host that delivers notices. `channels` is the host's ordered list of delivery channels **for this agent as it is set up now** — a channel nobody has connected is not listed. `default` names the channels a notice without `channels` goes to. Both may be empty. `choice` is optional: `"host"` when the users choose on the host where this extension's notices go (`default` is then that choice, and an extension offers none of its own, §4.2.4); absent, or any other value, leaves the choice to the extension. |
-| `agent_turns` | present only on a host that runs turns for this extension (§4.2.5). `models` and `projects` are the host's ordered lists of what a turn can run in **as the agent is set up now**; either may be empty or absent, and the host then chooses. A host whose users have switched projects off lists none. |
+| `agent_turns` | present only on a host that runs turns for this extension (§4.2.5). `models` and `projects` are the host's ordered lists of what a turn can run in **as the agent is set up now**; either may be empty or absent, and the host then chooses. A model's optional `efforts` are the efforts a turn on it can be given, weakest first; absent or empty = none. A host whose users have switched projects off lists none. |
 
 An extension reads this at start and again whenever it is about to show the
 values to a person: the owner may publish or withdraw an endpoint, connect
@@ -1196,7 +1206,8 @@ Request body, the turn of §4.2.5:
   "from": "agent.example.net",
   "text": "Is the nightly build green?",
   "instructions": "Your answer is sent back to agent.example.net as a message.",
-  "model": "proxy:large",
+  "model": "own:reasoner",
+  "effort": "high",
   "project": "7f3a9c" }
 ```
 
@@ -1215,6 +1226,7 @@ by itself — the agent may already be acting on it.
 | `400`  | `invalid_turn`    | the body is not a turn of §4.2.5 (a missing or over-long text, an unknown member) |
 | `400`  | `unknown_source`  | `source` is not one the installed manifest declares |
 | `400`  | `unknown_model`   | `model` names an id the host does not advertise now |
+| `400`  | `unknown_effort`  | `effort` names an id the host does not advertise now for the named `model`, or names one without a `model` |
 | `400`  | `unknown_project` | `project` names an id the host does not advertise now |
 | `401`  | `unauthorized`    | no token, or not this extension's |
 | `409`  | `busy`            | the thread's conversation is running a turn: hand the text over again when that one has ended |

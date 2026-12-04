@@ -10,8 +10,9 @@ time over the host API and reads the agent's answer back (SPEC sections
 4.2.5, 6.6).
 
 The host decides how a turn runs. It may advertise models and projects as
-opaque ids with titles; the extension offers them as a choice and names one
-when it hands a text over, without knowing what either is.
+opaque ids with titles, and for a model the reasoning efforts a turn on it
+can be given; the extension offers them as a choice and names one when it
+hands a text over, without knowing what any of them is.
 
 This module may be byte-vendored without the rest of axp. No I/O.
 """
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import re
-from typing import Iterable, NoReturn
+from typing import Iterable, Mapping, NoReturn
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 SOURCES_MAX = 8
@@ -30,7 +31,7 @@ FROM_MAX = 200
 TEXT_MAX = 20000
 INSTRUCTIONS_MAX = 2000
 CHOICE_MAX = 200
-MEMBERS = frozenset(("source", "thread", "from", "text", "instructions", "model", "project"))
+MEMBERS = frozenset(("source", "thread", "from", "text", "instructions", "model", "effort", "project"))
 _LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")
 
 
@@ -102,15 +103,32 @@ def _choice(turn: dict, field: str, offered: Iterable[str], what: str) -> str | 
     return value
 
 
+def _effort(turn: dict, model: str | None, efforts: Mapping[str, Iterable[str]] | None) -> str | None:
+    """An effort the named model is advertised with, or None when the turn
+    names none."""
+    if turn.get("effort") is None:
+        return None
+    value = _plain(turn, "effort", "turn.", CHOICE_MAX)
+    if model is None:
+        _fail("turn.effort", "needs a model: an effort is advertised per model")
+    if value not in set((efforts or {}).get(model) or ()):
+        _fail("turn.effort", "names an effort this host does not offer for that model")
+    return value
+
+
 def validate_turn(turn: object, *, sources: Iterable[str], models: Iterable[str],
-                  projects: Iterable[str]) -> dict:
+                  projects: Iterable[str], efforts: Mapping[str, Iterable[str]] | None = None) -> dict:
     """Check one text an extension hands the host for the agent and return it
-    normalised: ``{source, thread, from, text, instructions, model, project}``.
+    normalised: ``{source, thread, from, text, instructions, model, effort,
+    project}``.
 
     *sources* are the names the installed manifest declares; *models* and
-    *projects* the ids the host advertises now. ``model`` and ``project``
-    absent (or null) leave the choice to the host; a named one must be
-    advertised -- a host never guesses a substitute for a model that is gone.
+    *projects* the ids the host advertises now, and *efforts* for each such
+    model id the effort ids it is advertised with (none: no model takes an
+    effort). ``model``, ``effort`` and ``project`` absent (or null) leave the
+    choice to the host; a named one must be advertised -- a host never
+    guesses a substitute for a model or an effort that is gone. An effort is
+    named only with a model.
     Members this function does not know are refused: what reaches the agent
     is two plain texts and who the first is from, nothing a host would have
     to interpret."""
@@ -125,12 +143,14 @@ def validate_turn(turn: object, *, sources: Iterable[str], models: Iterable[str]
     instructions = ""
     if turn.get("instructions") not in (None, ""):
         instructions = _plain(turn, "instructions", "turn.", INSTRUCTIONS_MAX, newlines=True)
+    model = _choice(turn, "model", models, "model")
     return {
         "source": source,
         "thread": _plain(turn, "thread", "turn.", THREAD_MAX),
         "from": _plain(turn, "from", "turn.", FROM_MAX),
         "text": _plain(turn, "text", "turn.", TEXT_MAX, newlines=True),
         "instructions": instructions,
-        "model": _choice(turn, "model", models, "model"),
+        "model": model,
+        "effort": _effort(turn, model, efforts),
         "project": _choice(turn, "project", projects, "project"),
     }
